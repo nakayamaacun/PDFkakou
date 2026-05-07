@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Order Annotator Ultimate</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        .canvas-wrapper {
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+            background-color: white;
+            margin: 0 auto;
+            overflow: hidden;
+        }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        .loader {
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #3b82f6;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col font-sans text-gray-800 relative">
+
+    <div id="loading-overlay" class="hidden absolute inset-0 bg-gray-900 bg-opacity-70 z-50 flex flex-col items-center justify-center backdrop-blur-sm">
+        <div class="loader mb-4"></div>
+        <p class="text-white text-lg font-bold">全ページをPDFに変換中...</p>
+        <p class="text-gray-300 text-sm mt-2">ページ数が多い場合は数十秒かかることがあります</p>
+    </div>
+
+    <header class="bg-white shadow-md sticky top-0 z-10">
+        <div class="max-w-7xl mx-auto p-4 flex flex-col xl:flex-row items-center justify-between gap-4">
+            
+            <div class="flex items-center gap-4 w-full xl:w-auto">
+                <h1 class="text-xl font-bold text-blue-700 whitespace-nowrap">Order Annotator</h1>
+                <label class="cursor-pointer bg-blue-50 text-blue-700 px-4 py-2 rounded-md border border-blue-200 hover:bg-blue-100 transition shadow-sm font-medium whitespace-nowrap">
+                    📄 PDFを開く
+                    <input type="file" id="pdf-upload" accept="application/pdf" class="hidden">
+                </label>
+            </div>
+
+            <div id="edit-tools" class="flex flex-wrap items-center gap-3 opacity-50 pointer-events-none transition-opacity duration-300 flex-grow justify-center xl:justify-end">
+                
+                <div class="flex items-center gap-2 bg-yellow-50 px-3 py-1.5 rounded-md border border-yellow-200 shadow-sm">
+                    <button id="stamp-date-btn" class="bg-white text-gray-700 px-3 py-1.5 rounded border border-gray-300 hover:bg-gray-50 transition text-sm flex items-center shadow-sm">📅 日付</button>
+                    <button id="stamp-urgent-btn" class="bg-white text-red-600 font-bold px-3 py-1.5 rounded border border-red-300 hover:bg-red-50 transition text-sm flex items-center shadow-sm">❗ 重要</button>
+                </div>
+
+                <div class="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-md border border-gray-200 shadow-sm">
+                    <button id="add-text-btn" class="bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 transition flex items-center gap-1 shadow-sm text-sm font-medium">+ 文字</button>
+                    
+                    <button id="draw-btn" class="bg-gray-50 text-gray-700 px-3 py-1.5 rounded border border-gray-300 hover:bg-gray-100 transition flex items-center gap-1 shadow-sm text-sm font-medium" title="マウスで自由に線や図形を描く">✏️ ペン</button>
+
+                    <button id="add-highlight-btn" class="bg-yellow-300 text-yellow-900 px-3 py-1.5 rounded hover:bg-yellow-400 transition flex items-center gap-1 shadow-sm text-sm font-medium" title="文字を目立たせる半透明のマーカー">🖍️ マーカー</button>
+                    <button id="add-blackout-btn" class="bg-gray-800 text-white px-3 py-1.5 rounded hover:bg-black transition flex items-center gap-1 shadow-sm text-sm font-medium" title="機密情報を隠す黒塗りの四角形">⬛ 黒塗り</button>
+                    
+                    <div class="h-5 w-px bg-gray-300 mx-1"></div>
+
+                    <div class="flex items-center gap-1">
+                        <input type="color" id="text-color" value="#000000" class="w-7 h-7 rounded cursor-pointer border-0 p-0" title="色を変更">
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <input type="number" id="text-size" value="20" min="5" max="100" class="w-12 p-1 border rounded text-center text-sm" title="サイズ/ペンの太さを変更">
+                    </div>
+                    
+                    <div class="h-5 w-px bg-gray-300 mx-1"></div>
+
+                    <button id="undo-btn" disabled class="bg-white text-gray-700 px-2 py-1.5 rounded border border-gray-300 hover:bg-gray-100 transition text-sm shadow-sm opacity-50 cursor-not-allowed" title="1つ前の操作を取り消す (Ctrl+Z)">↶ 戻す</button>
+
+                    <button id="delete-element-btn" class="bg-white text-gray-500 px-2 py-1.5 rounded border border-gray-300 hover:bg-red-50 hover:text-red-600 transition text-sm shadow-sm" title="選択した要素を削除">🗑️</button>
+                </div>
+
+                <button id="download-pdf-btn" class="bg-green-600 text-white px-5 py-2 rounded-md hover:bg-green-700 transition shadow-md font-bold flex items-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    全ページを一括保存
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <div id="page-nav" class="hidden flex justify-center items-center gap-4 py-2 bg-gray-200 shadow-inner border-b border-gray-300">
+        <button id="prev-page" class="px-3 py-1 bg-white border rounded hover:bg-gray-50 text-sm disabled:opacity-50 font-medium">◀ 前ページ</button>
+        <span class="text-sm font-bold text-gray-700"><span id="page-num">1</span> / <span id="page-count">1</span></span>
+        <button id="next-page" class="px-3 py-1 bg-white border rounded hover:bg-gray-50 text-sm disabled:opacity-50 font-medium">次ページ ▶</button>
+        <span class="text-xs text-green-600 font-bold ml-4">※ページを切り替えても編集内容は自動保存されます。</span>
+    </div>
+
+    <main class="flex-grow p-6 flex justify-center items-start overflow-auto">
+        <div id="canvas-container" class="canvas-wrapper hidden relative">
+            <canvas id="pdf-canvas"></canvas>
+        </div>
+        
+        <div id="placeholder" class="flex flex-col items-center justify-center h-64 text-gray-400 mt-20">
+            <svg class="w-16 h-16 mb-4 text-blue-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+            <p class="text-lg font-medium text-gray-500">左上の「PDFを開く」から発注書を選択してください</p>
+        </div>
+    </main>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+        let pdfDoc = null;
+        let pageNum = 1;
+        let fabricCanvas = null;
+        let spawnOffset = 0; 
+        let pageAnnotations = {}; 
+        
+        // ★ Undo履歴管理用の変数
+        let historyStack = [];
+        let historyIndex = -1;
+        let isHistoryLocked = false;
+        
+        const uploadInput = document.getElementById('pdf-upload');
+        const editTools = document.getElementById('edit-tools');
+        const placeholder = document.getElementById('placeholder');
+        const canvasContainer = document.getElementById('canvas-container');
+        const pageNav = document.getElementById('page-nav');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        
+        const addTextBtn = document.getElementById('add-text-btn');
+        const drawBtn = document.getElementById('draw-btn'); // ペンツール
+        const addHighlightBtn = document.getElementById('add-highlight-btn');
+        const addBlackoutBtn = document.getElementById('add-blackout-btn');
+        const stampDateBtn = document.getElementById('stamp-date-btn');
+        const stampUrgentBtn = document.getElementById('stamp-urgent-btn');
+        const undoBtn = document.getElementById('undo-btn'); // Undoツール
+        
+        const textColorInput = document.getElementById('text-color');
+        const textSizeInput = document.getElementById('text-size');
+        const deleteElementBtn = document.getElementById('delete-element-btn');
+        const downloadPdfBtn = document.getElementById('download-pdf-btn');
+
+        fabricCanvas = new fabric.Canvas('pdf-canvas', {
+            selection: true,
+            preserveObjectStacking: true
+        });
+
+        // ==========================================
+        // ★ Undo履歴管理（State Pattern）
+        // ==========================================
+        function initHistory() {
+            historyStack = [];
+            historyIndex = -1;
+            isHistoryLocked = false;
+            saveHistory(); // 初期状態（背景のみ等）を保存
+        }
+
+        function saveHistory() {
+            if (isHistoryLocked || !fabricCanvas) return;
+            const json = JSON.stringify(fabricCanvas.toJSON(['preserveObjectStacking']));
+            // 全く同じ状態なら重複保存しない
+            if (historyIndex >= 0 && historyStack[historyIndex] === json) return;
+
+            // Undoした後に新たな操作をした場合、それ以降の履歴（未来）は破棄する
+            if (historyIndex < historyStack.length - 1) {
+                historyStack = historyStack.slice(0, historyIndex + 1);
+            }
+            historyStack.push(json);
+            historyIndex++;
+            
+            // メモリ保護のため履歴上限を30回とする
+            if (historyStack.length > 30) {
+                historyStack.shift();
+                historyIndex--;
+            }
+            updateUndoButton();
+        }
+
+        function performUndo() {
+            if (historyIndex > 0) {
+                isHistoryLocked = true;
+                historyIndex--;
+                fabricCanvas.loadFromJSON(historyStack[historyIndex], () => {
+                    fabricCanvas.renderAll();
+                    isHistoryLocked = false;
+                    updateUndoButton();
+                });
+            }
+        }
+
+        function updateUndoButton() {
+            if (historyIndex > 0) {
+                undoBtn.disabled = false;
+                undoBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            } else {
+                undoBtn.disabled = true;
+                undoBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        // キャンバスの変更を監視して自動で履歴に保存
+        fabricCanvas.on('object:added', saveHistory);
+        fabricCanvas.on('object:modified', saveHistory);
+        fabricCanvas.on('object:removed', saveHistory);
+
+        // UndoボタンとCtrl+Zショートカットの設定
+        undoBtn.addEventListener('click', performUndo);
+        window.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault(); // ブラウザデフォルトのUndoをブロック
+                performUndo();
+            }
+        });
+
+        // ==========================================
+        // ★ フリーハンドペン（描画モード）の制御
+        // ==========================================
+        function disableDrawingMode() {
+            if (fabricCanvas.isDrawingMode) {
+                fabricCanvas.isDrawingMode = false;
+                drawBtn.classList.replace('bg-blue-100', 'bg-gray-50');
+                drawBtn.classList.replace('text-blue-700', 'text-gray-700');
+                drawBtn.classList.remove('border-blue-500');
+            }
+        }
+
+        function updateBrush() {
+            if (fabricCanvas.freeDrawingBrush) {
+                fabricCanvas.freeDrawingBrush.color = textColorInput.value;
+                // テキストサイズの値をペン幅にスケールダウンして適用
+                fabricCanvas.freeDrawingBrush.width = Math.max(2, parseInt(textSizeInput.value, 10) / 4);
+            }
+        }
+
+        drawBtn.addEventListener('click', () => {
+            fabricCanvas.isDrawingMode = !fabricCanvas.isDrawingMode;
+            if (fabricCanvas.isDrawingMode) {
+                // ペン有効時の見た目
+                drawBtn.classList.replace('bg-gray-50', 'bg-blue-100');
+                drawBtn.classList.replace('text-gray-700', 'text-blue-700');
+                drawBtn.classList.add('border-blue-500');
+                
+                updateBrush();
+                
+                // オブジェクトの選択状態を解除（描画に専念させる）
+                fabricCanvas.discardActiveObject();
+                fabricCanvas.requestRenderAll();
+            } else {
+                disableDrawingMode();
+            }
+        });
+
+        // ==========================================
+        // PDF読み込みとステート保持
+        // ==========================================
+        function saveCurrentPageData() {
+            if (!fabricCanvas) return;
+            const bg = fabricCanvas.backgroundImage;
+            fabricCanvas.backgroundImage = null;
+            pageAnnotations[pageNum] = fabricCanvas.toJSON(['preserveObjectStacking']);
+            fabricCanvas.backgroundImage = bg;
+        }
+
+        uploadInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            if (file.type !== 'application/pdf') return alert('PDFファイルを選択してください。');
+
+            const fileReader = new FileReader();
+            fileReader.onload = function() {
+                const typedarray = new Uint8Array(this.result);
+                pdfjsLib.getDocument(typedarray).promise.then(pdf => {
+                    pdfDoc = pdf;
+                    document.getElementById('page-count').textContent = pdf.numPages;
+                    pageNum = 1;
+                    pageAnnotations = {}; 
+                    
+                    placeholder.classList.add('hidden');
+                    canvasContainer.classList.remove('hidden');
+                    editTools.classList.remove('opacity-50', 'pointer-events-none');
+                    
+                    if (pdf.numPages > 1) {
+                        pageNav.classList.remove('hidden');
+                        pageNav.classList.add('flex');
+                    } else {
+                        pageNav.classList.add('hidden');
+                        pageNav.classList.remove('flex');
+                    }
+                    renderPage(pageNum);
+                }).catch(err => alert('PDFの読み込みに失敗しました。'));
+            };
+            fileReader.readAsArrayBuffer(file);
+        });
+
+        function renderPage(num) {
+            isHistoryLocked = true; // ページロード中の自動履歴保存をストップ
+            
+            pdfDoc.getPage(num).then(page => {
+                const scale = 2.0; 
+                const viewport = page.getViewport({ scale: scale });
+
+                const tempCanvas = document.createElement('canvas');
+                const context = tempCanvas.getContext('2d');
+                tempCanvas.height = viewport.height;
+                tempCanvas.width = viewport.width;
+
+                page.render({ canvasContext: context, viewport: viewport }).promise.then(() => {
+                    fabricCanvas.setWidth(tempCanvas.width);
+                    fabricCanvas.setHeight(tempCanvas.height);
+                    fabricCanvas.clear(); 
+                    spawnOffset = 0; 
+                    disableDrawingMode(); // ページ切り替えでペンをリセット
+
+                    const bgUrl = tempCanvas.toDataURL('image/png');
+
+                    if (pageAnnotations[num]) {
+                        fabricCanvas.loadFromJSON(pageAnnotations[num], () => {
+                            fabric.Image.fromURL(bgUrl, function(img) {
+                                fabricCanvas.setBackgroundImage(img, () => {
+                                    fabricCanvas.renderAll();
+                                    initHistory(); // 描画完了後に履歴システムを再起動
+                                });
+                            });
+                        });
+                    } else {
+                        fabric.Image.fromURL(bgUrl, function(img) {
+                            fabricCanvas.setBackgroundImage(img, () => {
+                                fabricCanvas.renderAll();
+                                initHistory(); // 描画完了後に履歴システムを再起動
+                            });
+                        });
+                    }
+
+                    document.getElementById('page-num').textContent = num;
+                    document.getElementById('prev-page').disabled = pageNum <= 1;
+                    document.getElementById('next-page').disabled = pageNum >= pdfDoc.numPages;
+                });
+            });
+        }
+
+        document.getElementById('prev-page').addEventListener('click', () => {
+            if (pageNum <= 1) return;
+            saveCurrentPageData(); 
+            pageNum--; renderPage(pageNum);
+        });
+
+        document.getElementById('next-page').addEventListener('click', () => {
+            if (pageNum >= pdfDoc.numPages) return;
+            saveCurrentPageData(); 
+            pageNum++; renderPage(pageNum);
+        });
+
+        // ==========================================
+        // オブジェクト追加・編集・削除機能
+        // ==========================================
+        function createFabricText(initialText, options = {}) {
+            if (!fabricCanvas || fabricCanvas.width === 0) return;
+            disableDrawingMode(); // テキスト追加時はペンを解除
+            spawnOffset = (spawnOffset + 25) % 150;
+            const finalOptions = {
+                left: 50 + spawnOffset, top: 50 + spawnOffset,
+                fontFamily: 'sans-serif', fill: textColorInput.value,
+                fontSize: parseInt(textSizeInput.value, 10),
+                transparentCorners: false, cornerColor: '#2563eb',
+                cornerStrokeColor: '#ffffff', borderColor: '#2563eb',
+                cornerSize: 10, padding: 5, ...options
+            };
+            const textObj = new fabric.IText(initialText, finalOptions);
+            fabricCanvas.add(textObj);
+            fabricCanvas.setActiveObject(textObj);
+            fabricCanvas.requestRenderAll();
+        }
+
+        addTextBtn.addEventListener('click', () => createFabricText('ダブルクリックして編集'));
+        stampDateBtn.addEventListener('click', () => {
+            const t = new Date();
+            createFabricText(`${t.getFullYear()}/${(t.getMonth()+1).toString().padStart(2,'0')}/${t.getDate().toString().padStart(2,'0')}`, { fill: '#000000', fontSize: 30 });
+        });
+        stampUrgentBtn.addEventListener('click', () => createFabricText('【重要】', { fill: '#dc2626', fontWeight: 'bold', fontSize: 40 }));
+
+        addHighlightBtn.addEventListener('click', () => {
+            if (!fabricCanvas || fabricCanvas.width === 0) return;
+            disableDrawingMode();
+            spawnOffset = (spawnOffset + 25) % 150;
+            const rect = new fabric.Rect({
+                left: 50 + spawnOffset, top: 50 + spawnOffset,
+                fill: 'rgba(253, 224, 71, 0.4)', width: 200, height: 25,
+                transparentCorners: false, cornerColor: '#eab308',
+                cornerStrokeColor: '#ffffff', borderColor: '#eab308', cornerSize: 10
+            });
+            fabricCanvas.add(rect);
+            fabricCanvas.setActiveObject(rect);
+            fabricCanvas.requestRenderAll();
+        });
+
+        addBlackoutBtn.addEventListener('click', () => {
+            if (!fabricCanvas || fabricCanvas.width === 0) return;
+            disableDrawingMode();
+            spawnOffset = (spawnOffset + 25) % 150;
+            const rect = new fabric.Rect({
+                left: 50 + spawnOffset, top: 50 + spawnOffset,
+                fill: '#000000', width: 150, height: 30,
+                transparentCorners: false, cornerColor: '#2563eb',
+                cornerStrokeColor: '#ffffff', borderColor: '#2563eb', cornerSize: 10
+            });
+            fabricCanvas.add(rect);
+            fabricCanvas.setActiveObject(rect);
+            fabricCanvas.requestRenderAll();
+        });
+
+        // 状態の同期（色・サイズ）
+        // 履歴の爆発を防ぐため、ドラッグ中(input)は見た目だけ更新し、指を離した時(change)に履歴を保存
+        textColorInput.addEventListener('input', (e) => {
+            const val = e.target.value;
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type === 'i-text') { obj.set('fill', val); fabricCanvas.requestRenderAll(); }
+            updateBrush(); // ペン色にも即座に反映
+        });
+        textColorInput.addEventListener('change', saveHistory);
+
+        textSizeInput.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value, 10);
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type === 'i-text') { obj.set('fontSize', val); fabricCanvas.requestRenderAll(); }
+            updateBrush(); // ペンの太さにも即座に反映
+        });
+        textSizeInput.addEventListener('change', saveHistory);
+
+        fabricCanvas.on('selection:created', updateControls);
+        fabricCanvas.on('selection:updated', updateControls);
+        function updateControls(e) {
+            const obj = e.selected[0];
+            if (obj && obj.type === 'i-text') {
+                textColorInput.value = obj.fill;
+                textSizeInput.value = Math.round(obj.fontSize * obj.scaleX); 
+            }
+        }
+
+        // 削除処理
+        function deleteSelected() {
+            const objs = fabricCanvas.getActiveObjects();
+            if (objs.length) {
+                fabricCanvas.discardActiveObject();
+                objs.forEach(obj => fabricCanvas.remove(obj));
+            }
+        }
+        deleteElementBtn.addEventListener('click', () => {
+            if (!fabricCanvas.getActiveObjects().length) return alert('削除する要素を選択してください。');
+            deleteSelected();
+        });
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                // テキスト入力中や、Ctrl+Z等のショートカット操作中は削除を防ぐ
+                if ((fabricCanvas.getActiveObject() && fabricCanvas.getActiveObject().isEditing) || e.ctrlKey || e.metaKey) return;
+                deleteSelected();
+            }
+        });
+
+        // ==========================================
+        // 全ページ一括PDFエクスポート
+        // ==========================================
+        downloadPdfBtn.addEventListener('click', async () => {
+            if (!pdfDoc) return;
+            disableDrawingMode();
+            fabricCanvas.discardActiveObject();
+            fabricCanvas.requestRenderAll();
+            saveCurrentPageData();
+
+            loadingOverlay.classList.remove('hidden');
+
+            try {
+                const { jsPDF } = window.jspdf;
+                let pdf = null;
+
+                for (let i = 1; i <= pdfDoc.numPages; i++) {
+                    const page = await pdfDoc.getPage(i);
+                    const scale = 2.0; 
+                    const viewport = page.getViewport({ scale: scale });
+
+                    const tempCanvas = document.createElement('canvas');
+                    tempCanvas.width = viewport.width;
+                    tempCanvas.height = viewport.height;
+                    const context = tempCanvas.getContext('2d');
+                    await page.render({ canvasContext: context, viewport: viewport }).promise;
+
+                    const offCanvas = new fabric.StaticCanvas(null, {
+                        width: viewport.width,
+                        height: viewport.height
+                    });
+
+                    await new Promise((resolve) => {
+                        const bgUrl = tempCanvas.toDataURL('image/png');
+                        if (pageAnnotations[i]) {
+                            offCanvas.loadFromJSON(pageAnnotations[i], () => {
+                                fabric.Image.fromURL(bgUrl, (img) => {
+                                    offCanvas.setBackgroundImage(img, () => {
+                                        offCanvas.renderAll();
+                                        resolve();
+                                    });
+                                });
+                            });
+                        } else {
+                            fabric.Image.fromURL(bgUrl, (img) => {
+                                offCanvas.setBackgroundImage(img, () => {
+                                    offCanvas.renderAll();
+                                    resolve();
+                                });
+                            });
+                        }
+                    });
+
+                    const imgData = offCanvas.toDataURL({ format: 'jpeg', quality: 0.95 });
+                    const orientation = viewport.width > viewport.height ? 'landscape' : 'portrait';
+
+                    if (i === 1) {
+                        pdf = new jsPDF({ orientation: orientation, unit: 'px', format: [viewport.width, viewport.height] });
+                    } else {
+                        pdf.addPage([viewport.width, viewport.height], orientation);
+                    }
+                    pdf.addImage(imgData, 'JPEG', 0, 0, viewport.width, viewport.height);
+                }
+                pdf.save('発注書_一括編集済.pdf');
+            } catch (error) {
+                console.error('PDF出力エラー:', error);
+                alert('PDFの出力中にエラーが発生しました。');
+            } finally {
+                loadingOverlay.classList.add('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
